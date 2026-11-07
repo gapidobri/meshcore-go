@@ -35,6 +35,12 @@ type Handler interface {
 	AGCResetInterval() int
 	DutyCycleWindowMs() uint32
 
+	// OnRecvPacket is called with every received packet before Mesh
+	// processes it, like a C++ subclass overriding onRecvPacket and then
+	// calling Mesh::onRecvPacket. Use it to classify the packet, e.g. with
+	// RegionMap.RecvRegion.
+	OnRecvPacket(p *Packet)
+
 	// FilterRecvFloodPacket is called before a flood packet is dispatched to
 	// the On* methods. Return true if it should NOT be processed.
 	FilterRecvFloodPacket(p *Packet) bool
@@ -133,6 +139,7 @@ func (b *BaseHandler) CADEnabled() bool           { return false }
 func (b *BaseHandler) AGCResetInterval() int      { return 0 } // disabled by default
 func (b *BaseHandler) DutyCycleWindowMs() uint32  { return 3600000 }
 
+func (b *BaseHandler) OnRecvPacket(p *Packet)               {}
 func (b *BaseHandler) FilterRecvFloodPacket(p *Packet) bool { return false }
 func (b *BaseHandler) AllowPacketForward(p *Packet) bool    { return false }
 

@@ -24,9 +24,12 @@ Milestone 1 covers the core library and is byte-exact with upstream
 | `AdvertDataBuilder/Parser`          | `AdvertData.Encode`, `ParseAdvertData`              |
 | `TxtDataHelpers`                    | `TxtType*`, `StrZCopy`, `Ftoa`, `Ftoa3`, ...        |
 | `RadioLibWrapper` + `CustomSX1262`  | `sx1262.Radio` (TinyGo only)                        |
+| `TransportKey`, `TransportKeyStore` | `TransportKey`, `HashtagKey`, `Mesh.SendFloodScoped` |
+| `RegionMap`                         | `RegionMap` (`AppendBinary`/`UnmarshalBinary`)      |
+| `RoutingPolicy.h`                   | `IsFloodHopLimitExceeded`, `ChooseReplyScope`, ...  |
 
-Out of scope for now: `BaseChatMesh` (contacts, channels, DMs), `RegionMap`,
-transport keys, CLI, and the firmware apps (companion, repeater, room server,
+Out of scope for now: `BaseChatMesh` (contacts, channels, DMs), CLI, and the
+firmware apps (companion, repeater, room server,
 sensor, KISS modem).
 
 ## Usage
@@ -100,7 +103,32 @@ host against small Arduino shims, then emits vectors for:
   transmitted byte and every handler event must match, including the
   RNG-driven retransmit timing.
 
+- transport codes (including the reserved 0000/FFFF codes) and a `RegionMap`
+  session: adding and moving regions, lookups, matching scoped packets,
+  name/tree export, and saving, loading and truncating region files
+
 `go test ./...` replays all of it.
+
+## Regions
+
+A region (flood scope) is a `TransportKey`. A public region's key is
+`HashtagKey("#name")`. Scoped floods carry the key's 16-bit `TransportCode`,
+and repeaters forward only the regions their `RegionMap` allows. To repeat
+like the C++ repeater, classify each packet in `OnRecvPacket` and refuse
+floods with no region:
+
+```go
+func (n *node) OnRecvPacket(p *meshcore.Packet) { n.region = n.regions.RecvRegion(p) }
+
+func (n *node) AllowPacketForward(p *meshcore.Packet) bool {
+	return !p.IsRouteFlood() || n.region != nil
+}
+```
+
+To send a scoped flood, call `m.SendFloodScoped(&key, pkt, delay, hashSize)`.
+`RegionMap.FloodReplyKey` picks the scope for a reply. `RegionMap` uses the
+C++ `/regions2` file format. Private (`$`) regions get their keys from
+`RegionMap.PrivateKeys`.
 
 ## Deliberate differences from the C++
 
@@ -110,6 +138,11 @@ host against small Arduino shims, then emits vectors for:
 - `SendFlood` with a TRACE packet or an invalid path hash size, and
   `SendDirect` with an oversized TRACE path, return the packet to the pool
   instead of leaking it.
+- `RegionMap.PutRegion` with an explicit ID fails when the map is full (the
+  C++ writes past its array). The region tree export stops at parent cycles
+  (the C++ recurses forever).
+- `Handler.OnRecvPacket` has no C++ counterpart hook. C++ apps override
+  `onRecvPacket` itself.
 - `LoadLocalIdentity` returns an error for blobs that are not 64 or 96 bytes.
 - `Mesh::onPathRecv` is omitted (the core never calls it). Stream-based I/O,
   `printHex` and `parseTextParts` are left to the Go standard library.

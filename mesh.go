@@ -82,6 +82,7 @@ func (m *Mesh) nextInt(min, max uint32) uint32 {
 }
 
 func (m *Mesh) onRecvPacket(pkt *Packet) Action {
+	m.h.OnRecvPacket(pkt)
 	if pkt.IsRouteDirect() && pkt.PayloadType() == PayloadTypeTrace {
 		if pkt.PathLen < MaxPathSize && pkt.PayloadLen >= 9 {
 			i := 0

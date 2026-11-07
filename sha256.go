@@ -116,25 +116,39 @@ func (d *sha256d) block(p []byte) {
 // hmacSHA256 computes HMAC-SHA256 of msg keyed with key (at most 64 bytes),
 // truncated to len(dst).
 func hmacSHA256(dst, key, msg []byte) {
-	var pad [64]byte
-	copy(pad[:], key)
-	var d sha256d
-	d.reset()
-	for i := range pad {
-		pad[i] ^= 0x36
-	}
-	d.write(pad[:])
-	d.write(msg)
-	var inner [32]byte
-	d.sum(&inner)
+	var hm hmacSHA256d
+	hm.reset(key)
+	hm.d.write(msg)
+	hm.sum(dst)
+}
 
-	for i := range pad {
-		pad[i] ^= 0x36 ^ 0x5c
+// hmacSHA256d is a streaming HMAC-SHA256: reset, write to d, then sum.
+type hmacSHA256d struct {
+	d   sha256d
+	pad [64]byte
+}
+
+func (hm *hmacSHA256d) reset(key []byte) {
+	hm.pad = [64]byte{}
+	copy(hm.pad[:], key)
+	for i := range hm.pad {
+		hm.pad[i] ^= 0x36
 	}
-	d.reset()
-	d.write(pad[:])
-	d.write(inner[:])
+	hm.d.reset()
+	hm.d.write(hm.pad[:])
+}
+
+// sum writes the MAC, truncated to len(dst), to dst.
+func (hm *hmacSHA256d) sum(dst []byte) {
+	var inner [32]byte
+	hm.d.sum(&inner)
+	for i := range hm.pad {
+		hm.pad[i] ^= 0x36 ^ 0x5c
+	}
+	hm.d.reset()
+	hm.d.write(hm.pad[:])
+	hm.d.write(inner[:])
 	var out [32]byte
-	d.sum(&out)
+	hm.d.sum(&out)
 	copy(dst, out[:])
 }

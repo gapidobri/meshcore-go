@@ -38,13 +38,16 @@ for f in "$mc"/lib/ed25519/*.c; do
 	cc -O1 -c -I"$mc/lib/ed25519" "$f" -o "$obj/$(basename "$f" .c).o"
 done
 
-c++ -std=c++17 -O1 -w \
+# RP2040_PLATFORM selects the Arduino FS flavour that shim/FS.h implements,
+# for RegionMap's load/save.
+c++ -std=c++17 -O1 -w -DRP2040_PLATFORM \
 	-I"$here/shim" -I"$mc/src" -I"$mc/lib/ed25519" -I"$cr" \
 	"$here/harness.cpp" "$here/shim/rng_stub.cpp" \
 	"$mc/src/Packet.cpp" "$mc/src/Utils.cpp" "$mc/src/Identity.cpp" \
 	"$mc/src/Dispatcher.cpp" "$mc/src/Mesh.cpp" \
 	"$mc/src/helpers/AdvertDataHelpers.cpp" "$mc/src/helpers/TxtDataHelpers.cpp" \
 	"$mc/src/helpers/StaticPoolPacketManager.cpp" \
+	"$mc/src/helpers/TransportKeyStore.cpp" "$mc/src/helpers/RegionMap.cpp" \
 	"$cr/AES128.cpp" "$cr/AESCommon.cpp" "$cr/BlockCipher.cpp" \
 	"$cr/SHA256.cpp" "$cr/SHA512.cpp" "$cr/Hash.cpp" "$cr/Crypto.cpp" \
 	"$cr/Ed25519.cpp" "$cr/Curve25519.cpp" "$cr/BigNumberUtil.cpp" \

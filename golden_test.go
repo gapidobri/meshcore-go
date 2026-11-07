@@ -70,6 +70,13 @@ type golden struct {
 		Ftoa  string
 		Ftoa3 string
 	}
+	Transport []struct {
+		Name         string
+		Type         uint8
+		Payload, Key string
+		Code         uint16
+	}
+	Regions  []string
 	Scenario []struct {
 		Name string
 		Log  []string

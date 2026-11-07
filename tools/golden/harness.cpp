@@ -7,6 +7,7 @@
 #include <Mesh.h>
 #include <Utils.h>
 #include <helpers/AdvertDataHelpers.h>
+#include <helpers/RegionMap.h>
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
 #include <helpers/TxtDataHelpers.h>
@@ -648,11 +649,162 @@ static void emitScenario() {
          hex(b.mesh.self_id.pub_key, PUB_KEY_SIZE).c_str(), hex(secretAB, PUB_KEY_SIZE).c_str());
 }
 
+// ------------------------------------------------------------------ regions
+
+static Packet regionPacket(uint8_t type, const Bytes& payload) {
+  Packet p;
+  p.header = (type << PH_TYPE_SHIFT) | ROUTE_TYPE_TRANSPORT_FLOOD;
+  p.payload_len = payload.size();
+  memcpy(p.payload, payload.data(), payload.size());
+  p.path_len = 0;
+  p.transport_codes[0] = p.transport_codes[1] = 0;
+  return p;
+}
+
+// first counter >= 0 whose 4-byte LE payload has a raw HMAC prefix of 'want'
+static uint32_t findRawCode(const TransportKey& k, uint16_t want) {
+  for (uint32_t c = 0;; c++) {
+    Packet p = regionPacket(PAYLOAD_TYPE_GRP_TXT, Bytes((uint8_t*)&c, (uint8_t*)&c + 4));
+    uint16_t code;
+    SHA256 sha;
+    sha.resetHMAC(k.key, sizeof(k.key));
+    uint8_t type = p.getPayloadType();
+    sha.update(&type, 1);
+    sha.update(p.payload, p.payload_len);
+    sha.finalizeHMAC(k.key, sizeof(k.key), &code, 2);
+    if (code == want) return c;
+  }
+}
+
+static void emitTransport() {
+  begin_array("transport");
+  TransportKeyStore store;
+  struct Case { const char* name; uint8_t type; Bytes payload; };
+  std::vector<Case> cases = {
+    {"#test", PAYLOAD_TYPE_GRP_TXT, str("hello")},
+    {"#europe", PAYLOAD_TYPE_ADVERT, pattern(100, 7, 3)},
+    {"#", PAYLOAD_TYPE_TXT_MSG, pattern(1, 0, 0)},
+    {"#*", PAYLOAD_TYPE_ACK, Bytes()},
+    {"#a-very-long-region-name-with-$", PAYLOAD_TYPE_REQ, pattern(184, 1, 1)},
+  };
+  TransportKey tk;
+  store.getAutoKeyFor(1, "#test", tk);
+  for (uint16_t want : {(uint16_t)0x0000, (uint16_t)0xFFFF}) {
+    uint32_t c = findRawCode(tk, want);
+    cases.push_back({"#test", PAYLOAD_TYPE_GRP_TXT, Bytes((uint8_t*)&c, (uint8_t*)&c + 4)});
+  }
+  uint16_t id = 100;
+  for (auto& c : cases) {
+    TransportKey k;
+    store.getAutoKeyFor(id++, c.name, k);
+    Packet p = regionPacket(c.type, c.payload);
+    item(fmt("{\"name\": %s, \"type\": %d, \"payload\": \"%s\", \"key\": \"%s\", \"code\": %d}", jstr(c.name).c_str(),
+             c.type, hex(c.payload).c_str(), hex(k.key, sizeof(k.key)).c_str(), k.calcTransportCode(&p)));
+  }
+  end_array();
+}
+
+static TransportKeyStore g_store;
+// zero-initialised, so names are NUL padded as in the Go implementation
+static RegionMap g_map(g_store), g_map2(g_store);
+
+static std::string rid(const RegionEntry* r) { return r ? fmt("%d", r->id) : std::string("null"); }
+
+// Keep in sync with regionOps in region_test.go.
+static void emitRegions() {
+  std::vector<std::string> log;
+  auto L = [&](const std::string& s) { log.push_back(s); };
+  RegionMap& m = g_map;
+  fs::FS fs;
+
+  RegionEntry* eu = m.putRegion("europe", 0);
+  L("put europe " + rid(eu));
+  RegionEntry* uk = m.putRegion("#uk", eu->id);
+  L("put #uk " + rid(uk));
+  L("put $secret " + rid(m.putRegion("$secret", 0)));
+  L("put bad.name " + rid(m.putRegion("bad.name", 0)));
+  L("put bad_space " + rid(m.putRegion("bad name", 0)));
+  L("put uk self " + rid(m.putRegion("uk", uk->id)));
+  L("put long " + rid(m.putRegion("très-long-name-that-exceeds-thirty-bytes", 0)));
+  L("put fixed " + rid(m.putRegion("fixed", 0, 77)));
+  L("put next " + rid(m.putRegion("next", 77)));
+  L("put berlin " + rid(m.putRegion("berlin", eu->id)));
+  L("reparent uk " + rid(m.putRegion("uk", 77)) + fmt(" parent=%d", m.findByName("uk")->parent));
+  m.findByName("europe")->flags = 0;
+  m.findByName("uk")->flags = REGION_DENY_DIRECT;
+  m.getWildcard().flags = REGION_DENY_FLOOD;
+  m.setHomeRegion(m.findByName("uk"));
+  m.setDefaultRegion(m.findByName("europe"));
+  L("home " + rid(m.getHomeRegion()) + " default " + rid(m.getDefaultRegion()));
+
+  for (const char* n : {"#europe", "uk", "*", "nope", "#", ""}) L(fmt("byname '%s' ", n) + rid(m.findByName(n)));
+  for (const char* n : {"eu", "u", "fix", "ne", "zzz", "*", "#b"}) L(fmt("byprefix '%s' ", n) + rid(m.findByNamePrefix(n)));
+  for (int id : {77, 0, 999, 1}) L(fmt("byid %d ", id) + rid(m.findById(id)));
+
+  char buf[512];
+  m.exportTo(buf, sizeof(buf));
+  L(std::string("tree ") + buf);
+  for (int max : {64, 12, 3}) {
+    for (int inv = 0; inv < 2; inv++) {
+      int n = m.exportNamesTo(buf, max, REGION_DENY_FLOOD, inv);
+      L(fmt("names max=%d inv=%d len=%d '%s'", max, inv, n, buf));
+    }
+  }
+
+  Bytes payload = pattern(20, 3, 5);
+  const char* scopes[] = {"#europe", "#uk", "#fixed", "#next", "#berlin", "#nope"};
+  for (const char* s : scopes) {
+    TransportKey k;
+    TransportKeyStore tmp;
+    tmp.getAutoKeyFor(0, s, k);
+    Packet p = regionPacket(PAYLOAD_TYPE_GRP_TXT, payload);
+    p.transport_codes[0] = k.calcTransportCode(&p);
+    L(fmt("match %s code=%d deny_flood=", s, p.transport_codes[0]) + rid(m.findMatch(&p, REGION_DENY_FLOOD)) +
+      " any=" + rid(m.findMatch(&p, 0)) + " deny_direct=" + rid(m.findMatch(&p, REGION_DENY_DIRECT)));
+  }
+  {
+    Packet p = regionPacket(PAYLOAD_TYPE_GRP_TXT, payload);
+    L("match code0 " + rid(m.findMatch(&p, REGION_DENY_FLOOD)));
+  }
+
+  m.save(&fs, "/r");
+  Bytes saved = fs.files["/r"];
+  L("saved " + hex(saved));
+
+  L(fmt("remove europe %d", m.removeRegion(*m.findByName("europe"))));
+  L(fmt("remove wildcard %d", m.removeRegion(m.getWildcard())));
+  L(fmt("remove berlin %d", m.removeRegion(*m.findByName("berlin"))));
+  RegionEntry gone = *m.findById(1);
+  L(fmt("remove europe again %d", m.removeRegion(gone)));
+  L(fmt("remove europe gone %d", m.removeRegion(gone)));
+  L(fmt("count %d", m.getCount()));
+  m.exportTo(buf, sizeof(buf));
+  L(std::string("tree ") + buf);
+
+  RegionMap& m2 = g_map2;
+  L(fmt("load %d count=%d", m2.load(&fs, "/r"), m2.getCount()) + " home " + rid(m2.getHomeRegion()) + " default " +
+    rid(m2.getDefaultRegion()) + fmt(" wildflags=%d", m2.getWildcard().flags));
+  m2.exportTo(buf, sizeof(buf));
+  L(std::string("tree ") + buf);
+  L("load put " + rid(m2.putRegion("after", 0)));
+
+  for (size_t cut : {saved.size() - 5, (size_t)10, (size_t)4}) {
+    fs.files["/t"] = Bytes(saved.begin(), saved.begin() + cut);
+    L(fmt("load cut=%d %d count=%d", (int)cut, m2.load(&fs, "/t"), m2.getCount()));
+  }
+
+  begin_array("regions");
+  for (auto& s : log) item(jstr(s));
+  end_array();
+}
+
 int main() {
   printf("{\n");
   emitCrypto();
   emitPackets();
   emitAdverts();
+  emitTransport();
+  emitRegions();
   emitScenario();
   printf("\n}\n");
   return 0;
