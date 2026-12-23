@@ -159,9 +159,13 @@ func (r *RegionMap) TransportKeysFor(e *RegionEntry, dst []TransportKey) int {
 
 // FindMatch returns the region whose key produced p.TransportCodes[0],
 // considering only regions with none of the mask flags set. A code of 0
-// returns the wildcard. It returns nil if no region matches.
+// (scope 0) matches the wildcard, under the same mask. It returns nil if no
+// region matches.
 func (r *RegionMap) FindMatch(p *Packet, mask uint8) *RegionEntry {
 	if p.TransportCodes[0] == 0 {
+		if r.wildcard.Flags&mask != 0 {
+			return nil
+		}
 		return &r.wildcard
 	}
 	for i := 0; i < r.n; i++ {

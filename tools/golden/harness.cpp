@@ -729,7 +729,10 @@ static void emitRegions() {
   L("put fixed " + rid(m.putRegion("fixed", 0, 77)));
   L("put next " + rid(m.putRegion("next", 77)));
   L("put berlin " + rid(m.putRegion("berlin", eu->id)));
-  L("reparent uk " + rid(m.putRegion("uk", 77)) + fmt(" parent=%d", m.findByName("uk")->parent));
+  // One call per statement where a call changes the map: C++ leaves the
+  // evaluation order inside an expression to the compiler.
+  RegionEntry* moved = m.putRegion("uk", 77);
+  L("reparent uk " + rid(moved) + fmt(" parent=%d", m.findByName("uk")->parent));
   m.findByName("europe")->flags = 0;
   m.findByName("uk")->flags = REGION_DENY_DIRECT;
   m.getWildcard().flags = REGION_DENY_FLOOD;
@@ -782,7 +785,8 @@ static void emitRegions() {
   L(std::string("tree ") + buf);
 
   RegionMap& m2 = g_map2;
-  L(fmt("load %d count=%d", m2.load(&fs, "/r"), m2.getCount()) + " home " + rid(m2.getHomeRegion()) + " default " +
+  int loaded = m2.load(&fs, "/r");
+  L(fmt("load %d count=%d", loaded, m2.getCount()) + " home " + rid(m2.getHomeRegion()) + " default " +
     rid(m2.getDefaultRegion()) + fmt(" wildflags=%d", m2.getWildcard().flags));
   m2.exportTo(buf, sizeof(buf));
   L(std::string("tree ") + buf);
@@ -790,7 +794,8 @@ static void emitRegions() {
 
   for (size_t cut : {saved.size() - 5, (size_t)10, (size_t)4}) {
     fs.files["/t"] = Bytes(saved.begin(), saved.begin() + cut);
-    L(fmt("load cut=%d %d count=%d", (int)cut, m2.load(&fs, "/t"), m2.getCount()));
+    loaded = m2.load(&fs, "/t");
+    L(fmt("load cut=%d %d count=%d", (int)cut, loaded, m2.getCount()));
   }
 
   begin_array("regions");

@@ -10,7 +10,7 @@ import meshcore "github.com/gapidobri/meshcore-go"
 ## Status
 
 Milestone 1 covers the core library and is byte-exact with upstream
-`81dbae5`:
+`a292187` (v1.19.0):
 
 | C++                                 | Go                                                  |
 | ----------------------------------- | --------------------------------------------------- |

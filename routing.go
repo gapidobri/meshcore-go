@@ -8,8 +8,11 @@ package meshcore
 // packet must not be forwarded.
 func IsFloodHopLimitExceeded(p *Packet, floodMax, floodMaxUnscoped, floodMaxAdvert uint8) bool {
 	hops := uint8(p.PathHashCount())
+	// a scoped flood with code 0 (scope 0) counts as unscoped
+	unscoped := p.RouteType() == RouteTypeFlood ||
+		(p.RouteType() == RouteTypeTransportFlood && p.TransportCodes[0] == 0)
 	return hops >= floodMax ||
-		(p.RouteType() == RouteTypeFlood && hops >= floodMaxUnscoped) ||
+		(unscoped && hops >= floodMaxUnscoped) ||
 		(p.PayloadType() == PayloadTypeAdvert && hops >= floodMaxAdvert)
 }
 
