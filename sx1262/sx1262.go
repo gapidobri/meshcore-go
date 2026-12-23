@@ -44,6 +44,10 @@ const (
 	stateRx     = 1
 	stateTxWait = 3
 
+	// Not in the driver; same register and bit as RadioLib's getLoRaRxHeaderInfo.
+	regFreqErrorRxCRC = 0x076B
+	rxCRCPresent      = 1 << 4
+
 	numNoiseFloorSamples = 64
 	samplingThreshold    = 14
 
@@ -215,7 +219,8 @@ func (r *Radio) RecvRaw(buf []byte) int {
 	n := 0
 	if r.state == stateRx && r.cfg.DIO1.Get() {
 		st := r.dev.GetIrqStatus()
-		if st&sx126x.SX126X_IRQ_RX_DONE != 0 && st&(sx126x.SX126X_IRQ_CRC_ERR|sx126x.SX126X_IRQ_HEADER_ERR) == 0 {
+		if st&sx126x.SX126X_IRQ_RX_DONE != 0 && st&(sx126x.SX126X_IRQ_CRC_ERR|sx126x.SX126X_IRQ_HEADER_ERR) == 0 &&
+			r.lastRxHadCRC() {
 			length, start := r.dev.GetRxBufferStatus()
 			n = int(length)
 			if n > len(buf) {
@@ -235,6 +240,14 @@ func (r *Radio) RecvRaw(buf []byte) int {
 		r.startRecv()
 	}
 	return n
+}
+
+// lastRxHadCRC reports whether the header of the last received packet said it
+// carries a CRC. Without one the chip raises no CRC error, so the payload was
+// never checked.
+func (r *Radio) lastRxHadCRC() bool {
+	v, err := r.dev.ReadRegister(regFreqErrorRxCRC, 1)
+	return err == nil && v[0]&rxCRCPresent != 0
 }
 
 // readBuffer reads the chip's data buffer without allocating.

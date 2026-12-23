@@ -207,14 +207,37 @@ func TestRecvRegionAndReplyKey(t *testing.T) {
 	}
 }
 
+func TestFindMatchScopeZero(t *testing.T) {
+	m := NewRegionMap()
+	p := &Packet{Header: PayloadTypeGrpTxt<<PHTypeShift | RouteTypeTransportFlood}
+	if m.RecvRegion(p) != m.Wildcard() {
+		t.Error("scope 0 did not match an allowed wildcard")
+	}
+	m.Wildcard().Flags = RegionDenyFlood
+	if m.RecvRegion(p) != nil {
+		t.Error("scope 0 matched a wildcard that denies floods")
+	}
+	if m.FindMatch(p, RegionDenyDirect) != m.Wildcard() {
+		t.Error("mask not respected")
+	}
+}
+
 func TestFloodHopLimit(t *testing.T) {
 	p := &Packet{Header: PayloadTypeGrpTxt<<PHTypeShift | RouteTypeTransportFlood}
+	p.TransportCodes[0] = 0x1234
 	p.SetPathHashSizeAndCount(2, 3)
 	if IsFloodHopLimitExceeded(p, 64, 0, 64) {
 		t.Error("scoped packet limited by the unscoped limit")
 	}
 	if !IsFloodHopLimitExceeded(p, 3, 64, 64) {
 		t.Error("flood max not applied")
+	}
+	p.TransportCodes[0] = 0
+	if !IsFloodHopLimitExceeded(p, 64, 3, 64) {
+		t.Error("unscoped max not applied to scope 0")
+	}
+	if IsFloodHopLimitExceeded(p, 64, 4, 64) {
+		t.Error("scope 0 packet limited below the unscoped max")
 	}
 	p.Header = PayloadTypeGrpTxt<<PHTypeShift | RouteTypeFlood
 	if !IsFloodHopLimitExceeded(p, 64, 3, 64) {
